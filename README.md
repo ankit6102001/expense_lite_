@@ -1,184 +1,115 @@
 # Expense Lite (`expense_lite`)
 
-A clean, production-grade Expense Claim management application built for **Frappe Framework (version 15)**.
+Frappe v15 app for managing employee expense claims, category limits, and approver review workflows.
 
-Employees can create and submit itemized expense claims with receipt attachments, and designated approvers can review and approve or reject them with real-time feedback.
-
----
-
-## 🌟 Key Features
-
-1. **Itemized Expense Claims**:
-   - Submittable DocType with customizable Naming Series: `EXP-.YYYY.-.#####`.
-   - Child table for item lines (Category, Expense Date, Description, Amount, Receipt).
-   - Dynamic total recalculation on client and server.
-2. **Server-Enforced Business Rules**:
-   - Automatically computes `total_amount` upon save.
-   - Prevents negative or zero line amounts.
-   - Enforces category-specific maximum amount limits (`Max Amount`).
-   - Disallows future expense dates.
-   - Enforces separation of duties: `employee` and `approver` cannot be the same person.
-   - Mandatory receipt attachment for any expense line item exceeding **₹500**.
-   - Claim status transitions to `Pending` upon document submission.
-3. **Role-Based Row-Level Security**:
-   - **`Expense User`**: Can only view and create their own claims (`employee == session.user`).
-   - **`Expense Approver`**: Can view claims where they are the assigned approver (`approver == session.user`), and approve or reject them.
-   - Enforced across Desk List Views, Forms, Report views, and the REST API using Frappe's `permission_query_conditions` and `has_permission` hooks.
-4. **Approval Workflow & UI Action**:
-   - Dynamic **Approve** and **Reject** buttons rendered only on submitted (`Pending`) claims and only to the designated approver.
-   - Server-whitelisted methods check authorization (`session.user == doc.approver`).
-   - Rejection requires entering an explanation via an interactive modal dialog.
-   - Real-time desk notifications via `frappe.publish_realtime`.
-5. **Monthly Expense Summary (Script Report)**:
-   - Filter by Year, Month, and optional Employee.
-   - Groups approved claims by Employee and Category, showing claim count, total sum, dynamic summary cards, and visual charts.
-6. **Whitelisted REST API**:
-   - Custom endpoint `expense_lite.expense_lite.api.get_my_claims(status=None)`.
-   - Returns the authenticated user's claims respecting strict permissions.
-7. **Automated Reminders & CI**:
-   - Daily scheduled background task to alert approvers of claims pending $> 3$ days.
-   - Automated GitHub Actions CI workflow running unit tests on fresh bench site installations.
+Submitted as part of the Frappe Developer Assignment by **Ankit Chaubey**.
 
 ---
 
-## 📂 Architecture & Data Models
+## Overview
 
-### 1. `Expense Category`
-- Standard master DocType.
-- Fields:
-  - `category_name` (Data, Unique, Mandatory)
-  - `max_amount` (Currency, Mandatory)
-
-### 2. `Expense Claim Item`
-- Child Table (`istable: 1`).
-- Fields:
-  - `category` (Link to `Expense Category`, Mandatory)
-  - `expense_date` (Date, Mandatory)
-  - `description` (Small Text, Mandatory)
-  - `amount` (Currency, Mandatory)
-  - `receipt` (Attach)
-
-### 3. `Expense Claim`
-- Submittable DocType (`is_submittable: 1`).
-- Fields:
-  - `naming_series`: `EXP-.YYYY.-.#####`
-  - `employee`: Link to `User` (Mandatory)
-  - `approver`: Link to `User` (Mandatory)
-  - `claim_date`: Date (Mandatory, default `Today`)
-  - `total_amount`: Currency (Read Only)
-  - `status`: Select (`Draft`, `Pending`, `Approved`, `Rejected`, default `Draft`, Read Only)
-  - `rejection_reason`: Small Text (visible when rejected)
-  - `items`: Table of `Expense Claim Item` (Mandatory)
-  - `amended_from`: Link to `Expense Claim` (for amendments)
+The application implements an itemized expense claim submission and review flow:
+- Employees submit claims with multiple line items (date, category, description, amount, receipt).
+- Line items are validated against category-specific caps and dated constraints.
+- Claims transition to `Pending` on submission.
+- Designated approvers review, approve, or reject claims (with mandatory feedback on rejection).
+- Row-level access is enforced at the database level so employees only see their own claims and approvers only see claims awaiting their decision.
 
 ---
 
-## 🚀 Installation & Setup
+## DocTypes
 
-### Prerequisites
-- Python >= 3.10
-- MariaDB 10.6+
-- Redis
-- Frappe Framework v15
+- **Expense Category**: Stores expense types and their maximum allowable per-item claim cap (`max_amount`).
+- **Expense Claim Item**: Child table attached to claims containing line details, receipts, and item amounts.
+- **Expense Claim**: Submittable document (`EXP-.YYYY.-.#####`) tracking employee, approver, claim date, status (`Draft`, `Pending`, `Approved`, `Rejected`), and rejection reasons.
 
-### 1. Get the App into your Bench
+---
+
+## Setup & Installation
+
+Clone and install into a Frappe bench site:
+
 ```bash
 cd /path/to/frappe-bench
 
-# Fetch the repository
+# Get the app
 bench get-app https://github.com/ankitchaubey/expense_lite.git
+
+# Install app on your site
+bench --site <site-name> install-app expense_lite
+
+# Run database migrations
+bench --site <site-name> migrate
 ```
 
-### 2. Install on your Site
+App setup automatically creates the two required roles if they do not exist:
+- `Expense User`
+- `Expense Approver`
+
+---
+
+## Running Unit Tests
+
+Unit tests use Frappe's test runner and cover validations, date limits, receipt requirements, and permission checks:
+
 ```bash
-bench --site <your-site-name> install-app expense_lite
+bench --site <site-name> run-tests --app expense_lite
 ```
 
-### 3. Run Migrations
-```bash
-bench --site <your-site-name> migrate
-```
+Test suite covers:
+- Dynamic calculation of `total_amount` on save.
+- Rejecting items that exceed the category's `max_amount`.
+- Rejecting future expense dates.
+- Preventing employees from approving their own claims.
+- Enforcing receipt attachments for lines > ₹500.
+- Status transition to `Pending` upon submission.
+- Verifying that non-approvers cannot approve or reject.
 
 ---
 
-## 🧪 Running Unit Tests
+## Technical Details & Architecture Decisions
 
-The test suite validates all business rules and permission constraints using `FrappeTestCase`:
+### 1. Business Logic in Python Controller
+All validation rules are placed in `validate()` within `expense_claim.py` so they are strictly enforced regardless of whether a record is saved through the Desk UI or the REST API. Client-side JavaScript (`expense_claim.js`) provides immediate feedback (calculating running totals and warning if a line exceeds the category limit), but the server controller remains the single source of truth.
 
-```bash
-bench --site <your-site-name> run-tests --app expense_lite
-```
+### 2. Row-Level Security
+To satisfy the requirement that employees only see their claims and approvers only see claims they need to review across Desk, Report views, and the REST API:
+- `permission_query_conditions` hook dynamically appends SQL conditions (`employee = session.user` or `approver = session.user`).
+- `has_permission` hook validates individual document access on form load and API detail calls.
+- System Managers retain standard oversight access.
 
-### Tested Scenarios:
-- Accurate `total_amount` calculation from items.
-- Validation rejection when an item exceeds category `max_amount`.
-- Future date validation error on line items.
-- Validation preventing employee and approver from being identical.
-- Mandatory receipt check for line items above ₹500.
-- Proper status transition to `Pending` on submit (`docstatus == 1`).
-- Authorization check: non-approvers are blocked from approving.
+### 3. Approval Actions & Server Validation
+Approve and Reject buttons only appear when `docstatus == 1`, `status == 'Pending'`, and `session.user == doc.approver`. Both actions call whitelisted server methods (`approve` and `reject`), verifying that the current session user matches the assigned approver before writing to the database.
 
----
+### 4. Custom REST API
+An endpoint is exposed at `/api/method/expense_lite.expense_lite.api.get_my_claims`:
+- Supports optional status filter (`?status=Pending`).
+- Queries only the logged-in user's claims using `frappe.get_all` with active session filters.
 
-## 🔌 REST API Documentation
-
-### `get_my_claims`
-Returns a list of claims belonging to the authenticated user.
-
-- **Endpoint**: `/api/method/expense_lite.expense_lite.api.get_my_claims`
-- **Method**: `GET` or `POST`
-- **Headers**:
-  ```http
-  Authorization: token <api_key>:<api_secret>
-  ```
-- **Query Parameters**:
-  - `status` *(optional)*: Filter by `Draft`, `Pending`, `Approved`, or `Rejected`.
-
-#### Sample Request:
-```bash
-curl -X GET "https://<your-site>/api/method/expense_lite.expense_lite.api.get_my_claims?status=Pending" \
-     -H "Authorization: token api_key:api_secret"
-```
-
-#### Sample Response:
-```json
-{
-  "message": [
-    {
-      "name": "EXP-2026-00001",
-      "claim_date": "2026-11-29",
-      "total_amount": 1250.0,
-      "status": "Pending"
-    }
-  ]
-}
-```
+### 5. Script Report: Monthly Expense Summary
+Located at **Expense Lite > Monthly Expense Summary**:
+- Filters by Year, Month, and optional Employee.
+- Groups approved claims by employee and category, displaying claim counts, total amounts, and a summary breakdown.
 
 ---
 
-## 📊 Monthly Expense Summary Report
+## Assumptions & Notes
 
-- Accessible from Desk: **Expense Lite > Reports > Monthly Expense Summary**
-- **Filters**:
-  - `Year`: Select box (defaults to current year)
-  - `Month`: Select box (`01` to `12`, defaults to current month)
-  - `Employee`: Optional Link filter to `User`
-- **Output**:
-  - Grouped by `Employee` and `Category` with total claim count and aggregate amount.
-  - Includes summary cards for total amounts and a visual breakdown bar chart.
+- **Receipt Threshold**: The ₹500 rule was interpreted per line item rather than on the claim total. If an individual line exceeds ₹500, a receipt attachment is strictly required.
+- **Workflow Edits**: Once a claim is rejected, the employee can use Frappe's standard **Amend** button to create a revision referencing the rejected document.
+- **Category Caps**: Category maximum amounts are checked when a line item is validated. Updating a category's cap in the future does not retroactively invalidate already submitted claims.
 
 ---
 
-## 💡 Assumptions & Edge-Case Handling
+## What I Would Improve With More Time
 
-1. **Receipt Requirement Threshold**: The threshold check (`> ₹500`) evaluates the individual line item's amount, not the total claim.
-2. **Amendment Flow**: If an approver rejects a claim, the employee can use Frappe's standard **Amend** capability on the canceled/rejected document to submit a revised claim with updated receipts or corrected amounts.
-3. **Approver Hierarchy**: System Managers have administrative override capability, but normal Expense Users are strictly sandboxed to their own submitted claims.
-4. **Dates**: Claims can be submitted for past dates or today, but future item dates are blocked to maintain accounting integrity.
+1. **Email Templates & System Notifications**: Currently, approvers are notified via Frappe Realtime events and a daily reminder cron job. With more time, I would set up customizable Frappe Notification templates for email alerts.
+2. **Multi-Currency Support**: Currently assumes base currency (INR). Adding currency conversion per expense line would be valuable for travel expenses.
+3. **Receipt Preview in Grid**: Add a small thumbnail/preview popup directly inside the child table for faster approver review without having to download attachments.
+4. **React Self-Service Portal**: Build out a lightweight Vite/React portal using `frappe-react-sdk` as suggested in the bonus section.
 
 ---
 
-## 🎥 Demo Video & Submission
+## Demo Recording
 
-- **Video Walkthrough (3-5 mins)**: `[Insert Loom / Google Drive link]`
-- **Repository**: `https://github.com/ankitchaubey/expense_lite`
+- Video walkthrough link: `[Link to Loom / Drive video will be inserted here]`
