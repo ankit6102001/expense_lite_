@@ -33,7 +33,7 @@ Clone and install into a Frappe bench site:
 cd /path/to/frappe-bench
 
 # Get the app
-bench get-app https://github.com/ankitchaubey/expense_lite.git
+bench get-app https://github.com/ankit6102001/expense_lite_.git
 
 # Install app on your site
 bench --site <site-name> install-app expense_lite
