@@ -56,7 +56,7 @@ class ExpenseClaim(Document):
                 )
 
             # Receipt required for amounts above 500
-            if amount > 500 and not row.receipt:
+            if amount > 500 and not row.get("receipt"):
                 frappe.throw(
                     _("Row #{0}: Receipt attachment is required for expenses above ₹500.").format(
                         row.idx
