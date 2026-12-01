@@ -1,115 +1,142 @@
 # Expense Lite (`expense_lite`)
 
-Frappe v15 app for managing employee expense claims, category limits, and approver review workflows.
+Frappe Framework v15 app for managing employee expense claims, category limits, and approver review workflows.
 
 Submitted as part of the Frappe Developer Assignment by **Ankit Chaubey**.
 
 ---
 
-## Overview
+## How It Works
 
-The application implements an itemized expense claim submission and review flow:
-- Employees submit claims with multiple line items (date, category, description, amount, receipt).
-- Line items are validated against category-specific caps and dated constraints.
-- Claims transition to `Pending` on submission.
-- Designated approvers review, approve, or reject claims (with mandatory feedback on rejection).
-- Row-level access is enforced at the database level so employees only see their own claims and approvers only see claims awaiting their decision.
+1. **Categories (`Expense Category`)**:
+   Administrators define expense categories (e.g., `Travel`, `Meals`) along with a per-item `max_amount` cap.
+2. **Claim Creation & Validation (`Expense Claim` + `Expense Claim Item`)**:
+   - An **Expense User** creates a claim (`EXP-.YYYY.-.#####`), selects an **Approver**, and adds itemized expense rows.
+   - On every save (via Desk UI or REST API), the Python controller validates:
+     - `total_amount` is recalculated from line items.
+     - Each line item amount is `> 0` and does not exceed its category's `max_amount`.
+     - Expense dates cannot be in the future.
+     - `employee` and `approver` cannot be the same user.
+     - Any item above ₹500 requires a `receipt` attachment.
+3. **Submission & Notifications**:
+   - Submitting the claim sets `docstatus = 1` and transitions `status` from `Draft` to `Pending`.
+   - A realtime event (`expense_claim_submitted`) notifies the assigned approver, and a daily scheduled job reminds approvers about claims pending for more than 3 days.
+4. **Row-Level Permissions**:
+   - **Expense User** can only view and edit their own claims.
+   - **Expense Approver** can only view claims where they are the assigned `approver`.
+   - Enforced across Desk List Views, Forms, Reports, and the REST API via `permission_query_conditions` and `has_permission` hooks.
+5. **Approval / Rejection**:
+   - On a submitted `Pending` claim, **Approve** and **Reject** buttons appear only for the assigned approver.
+   - Both actions call whitelisted server methods (`approve` / `reject`) that verify `frappe.session.user == doc.approver`.
+   - Rejecting opens a dialog requiring a `rejection_reason`.
+6. **Reporting & REST API**:
+   - **Monthly Expense Summary** (Script Report): Filters by Year, Month, and optional Employee; groups approved claims by employee and category with claim counts, totals, summary cards, and a bar chart.
+   - **`get_my_claims(status=None)`**: Whitelisted endpoint returning the logged-in user's claims (`name`, `claim_date`, `total_amount`, `status`).
 
 ---
 
-## DocTypes
+## How to Run
 
-- **Expense Category**: Stores expense types and their maximum allowable per-item claim cap (`max_amount`).
-- **Expense Claim Item**: Child table attached to claims containing line details, receipts, and item amounts.
-- **Expense Claim**: Submittable document (`EXP-.YYYY.-.#####`) tracking employee, approver, claim date, status (`Draft`, `Pending`, `Approved`, `Rejected`), and rejection reasons.
+### Option 1: Run with Docker Compose (Quickest)
+
+Requires **Docker Desktop** (or Docker Engine + Docker Compose).
+
+```bash
+git clone https://github.com/ankit6102001/expense_lite_.git
+cd expense_lite_
+docker compose up -d
+```
+
+On first startup, the `frappe` container automatically initializes a Frappe `version-15` bench, installs `expense_lite`, creates the `expense.localhost` site, and starts the server. *(First boot takes ~3–4 minutes while dependencies and assets build; subsequent restarts take seconds.)*
+
+Monitor startup logs if needed:
+```bash
+docker logs -f expense_lite-frappe-1
+```
+
+Once started:
+- **URL:** `http://localhost:8080`
+- **Username:** `Administrator`
+- **Password:** `admin`
+
+Run unit tests inside the running container:
+```bash
+docker exec -u frappe expense_lite-frappe-1 bash -lc "cd /home/frappe/bench-workspace/frappe-bench && bench --site expense.localhost run-tests --app expense_lite"
+```
+
+Stop / start containers:
+```bash
+docker compose stop
+docker compose up -d
+```
 
 ---
 
-## Setup & Installation
-
-Clone and install into a Frappe bench site:
+### Option 2: Install on an Existing Frappe v15 Bench
 
 ```bash
 cd /path/to/frappe-bench
 
-# Get the app
+# Fetch the app
 bench get-app https://github.com/ankit6102001/expense_lite_.git
 
-# Install app on your site
+# Install on your site
 bench --site <site-name> install-app expense_lite
 
-# Run database migrations
+# Run migrations
 bench --site <site-name> migrate
 ```
 
-App setup automatically creates the two required roles if they do not exist:
-- `Expense User`
-- `Expense Approver`
-
----
-
-## Running Unit Tests
-
-Unit tests use Frappe's test runner and cover validations, date limits, receipt requirements, and permission checks:
-
+Run unit tests:
 ```bash
 bench --site <site-name> run-tests --app expense_lite
 ```
 
-Test suite covers:
-- Dynamic calculation of `total_amount` on save.
-- Rejecting items that exceed the category's `max_amount`.
-- Rejecting future expense dates.
-- Preventing employees from approving their own claims.
-- Enforcing receipt attachments for lines > ₹500.
-- Status transition to `Pending` upon submission.
-- Verifying that non-approvers cannot approve or reject.
+*(App installation automatically creates the `Expense User` and `Expense Approver` roles via `after_install` / `after_migrate` hooks.)*
 
 ---
 
-## Technical Details & Architecture Decisions
+## Using the Desk UI (Quick Walkthrough)
 
-### 1. Business Logic in Python Controller
-All validation rules are placed in `validate()` within `expense_claim.py` so they are strictly enforced regardless of whether a record is saved through the Desk UI or the REST API. Client-side JavaScript (`expense_claim.js`) provides immediate feedback (calculating running totals and warning if a line exceeds the category limit), but the server controller remains the single source of truth.
+1. Log in at `http://localhost:8080/login` as `Administrator` (`admin`).
+2. Open **Expense Category List** via the search bar and add categories (e.g., `Travel` with Max Amount `2000`, `Meals` with Max Amount `1000`).
+3. Open **User List** and create two users:
+   - An employee user with the **`Expense User`** role.
+   - An approver user with the **`Expense Approver`** role.
+4. Log in as the **Expense User** (e.g., in an Incognito window), open **Expense Claim List**, create a claim, test validations, and **Submit** it.
+5. Log in as the **Expense Approver** to see the pending claim, test **Approve** or **Reject** (with reason dialog), and check **Monthly Expense Summary**.
 
-### 2. Row-Level Security
-To satisfy the requirement that employees only see their claims and approvers only see claims they need to review across Desk, Report views, and the REST API:
-- `permission_query_conditions` hook dynamically appends SQL conditions (`employee = session.user` or `approver = session.user`).
-- `has_permission` hook validates individual document access on form load and API detail calls.
-- System Managers retain standard oversight access.
+---
 
-### 3. Approval Actions & Server Validation
-Approve and Reject buttons only appear when `docstatus == 1`, `status == 'Pending'`, and `session.user == doc.approver`. Both actions call whitelisted server methods (`approve` and `reject`), verifying that the current session user matches the assigned approver before writing to the database.
+## REST API
 
-### 4. Custom REST API
-An endpoint is exposed at `/api/method/expense_lite.expense_lite.api.get_my_claims`:
-- Supports optional status filter (`?status=Pending`).
-- Queries only the logged-in user's claims using `frappe.get_all` with active session filters.
+Endpoint: `/api/method/expense_lite.expense_lite.api.get_my_claims`
 
-### 5. Script Report: Monthly Expense Summary
-Located at **Expense Lite > Monthly Expense Summary**:
-- Filters by Year, Month, and optional Employee.
-- Groups approved claims by employee and category, displaying claim counts, total amounts, and a summary breakdown.
+```bash
+curl -X GET "http://localhost:8080/api/method/expense_lite.expense_lite.api.get_my_claims?status=Pending" \
+  -H "Authorization: token <api_key>:<api_secret>"
+```
 
 ---
 
 ## Assumptions & Notes
 
-- **Receipt Threshold**: The ₹500 rule was interpreted per line item rather than on the claim total. If an individual line exceeds ₹500, a receipt attachment is strictly required.
-- **Workflow Edits**: Once a claim is rejected, the employee can use Frappe's standard **Amend** button to create a revision referencing the rejected document.
-- **Category Caps**: Category maximum amounts are checked when a line item is validated. Updating a category's cap in the future does not retroactively invalidate already submitted claims.
+- **Receipt Threshold**: The ₹500 rule is evaluated per line item rather than on the total claim amount. Any individual line above ₹500 requires a receipt attachment.
+- **Amendments**: Once rejected, an employee can use Frappe's standard **Amend** action to submit a revised claim referencing the rejected document.
+- **Category Caps**: Category `max_amount` is validated at save/submit time; changing a category limit later does not retroactively invalidate previously submitted claims.
+
+---
+
+## Pending / Remaining Items
+
+- **Demo Screen Recording (Pending)**: 3–5 minute walkthrough video (Loom / Google Drive) — `[Link will be added here]`.
+- **Optional React Page (Not Implemented)**: Focused on completing the core Frappe Desk UI, server-side rules, row-level permissions, Script Report, unit tests, realtime events, daily reminder job, GitHub Actions CI, and Docker setup.
 
 ---
 
 ## What I Would Improve With More Time
 
-1. **Email Templates & System Notifications**: Currently, approvers are notified via Frappe Realtime events and a daily reminder cron job. With more time, I would set up customizable Frappe Notification templates for email alerts.
-2. **Multi-Currency Support**: Currently assumes base currency (INR). Adding currency conversion per expense line would be valuable for travel expenses.
-3. **Receipt Preview in Grid**: Add a small thumbnail/preview popup directly inside the child table for faster approver review without having to download attachments.
-4. **React Self-Service Portal**: Build out a lightweight Vite/React portal using `frappe-react-sdk` as suggested in the bonus section.
-
----
-
-## Demo Recording
-
-- Video walkthrough link: `[Link to Loom / Drive video will be inserted here]`
+1. **Email Templates & System Notifications**: Add customizable Frappe Notification / Email Templates for submission, approval, rejection, and reminder alerts.
+2. **Multi-Currency Support**: Support foreign currency expense lines with automatic conversion to company base currency.
+3. **Receipt Preview in Grid**: Add an inline image/PDF preview modal inside the child table so approvers can inspect receipts without downloading files.
+4. **React Self-Service Portal**: Build the optional Vite + `frappe-react-sdk` portal for employees to view and filter their claims.
