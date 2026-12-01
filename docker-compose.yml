@@ -1,0 +1,48 @@
+services:
+  mariadb:
+    image: mariadb:10.6
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --skip-character-set-client-handshake
+      - --skip-innodb-read-only-compressed
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+    volumes:
+      - mariadb-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis-cache:
+    image: redis:7-alpine
+
+  redis-queue:
+    image: redis:7-alpine
+
+  frappe:
+    image: frappe/bench:latest
+    user: root
+    depends_on:
+      mariadb:
+        condition: service_healthy
+      redis-cache:
+        condition: service_started
+      redis-queue:
+        condition: service_started
+    volumes:
+      - .:/workspace/expense_lite
+      - frappe-bench-data:/home/frappe/bench-workspace
+    ports:
+      - "8080:8000"
+      - "9001:9000"
+    environment:
+      PYTHON_VERSION: "3.12.16"
+      NODE_VERSION: "22"
+    command: ["bash", "/workspace/expense_lite/docker/entrypoint.sh"]
+
+volumes:
+  mariadb-data:
+  frappe-bench-data:
