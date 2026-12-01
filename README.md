@@ -37,7 +37,7 @@ Submitted as part of the Frappe Developer Assignment by **Ankit Chaubey**.
 
 ## How to Run
 
-### Option 1: Run with Docker Compose (Quickest)
+### Run with Docker Compose (Quickest)
 
 Requires **Docker Desktop** (or Docker Engine + Docker Compose).
 
@@ -72,29 +72,7 @@ docker compose up -d
 
 ---
 
-### Option 2: Install on an Existing Frappe v15 Bench
 
-```bash
-cd /path/to/frappe-bench
-
-# Fetch the app
-bench get-app https://github.com/ankit6102001/expense_lite_.git
-
-# Install on your site
-bench --site <site-name> install-app expense_lite
-
-# Run migrations
-bench --site <site-name> migrate
-```
-
-Run unit tests:
-```bash
-bench --site <site-name> run-tests --app expense_lite
-```
-
-*(App installation automatically creates the `Expense User` and `Expense Approver` roles via `after_install` / `after_migrate` hooks.)*
-
----
 
 ## Using the Desk UI (Quick Walkthrough)
 
@@ -108,35 +86,9 @@ bench --site <site-name> run-tests --app expense_lite
 
 ---
 
-## REST API
 
-Endpoint: `/api/method/expense_lite.expense_lite.api.get_my_claims`
-
-```bash
-curl -X GET "http://localhost:8080/api/method/expense_lite.expense_lite.api.get_my_claims?status=Pending" \
-  -H "Authorization: token <api_key>:<api_secret>"
-```
-
----
-
-## Assumptions & Notes
-
-- **Receipt Threshold**: The ₹500 rule is evaluated per line item rather than on the total claim amount. Any individual line above ₹500 requires a receipt attachment.
-- **Amendments**: Once rejected, an employee can use Frappe's standard **Amend** action to submit a revised claim referencing the rejected document.
-- **Category Caps**: Category `max_amount` is validated at save/submit time; changing a category limit later does not retroactively invalidate previously submitted claims.
-
----
 
 ## Pending / Remaining Items
 
-- **Demo Screen Recording (Pending)**: 3–5 minute walkthrough video (Loom / Google Drive) — `[Link will be added here]`.
-- **Optional React Page (Not Implemented)**: Focused on completing the core Frappe Desk UI, server-side rules, row-level permissions, Script Report, unit tests, realtime events, daily reminder job, GitHub Actions CI, and Docker setup.
+- **Demo Screen Recording (Pending)**: 3–5 minute walkthrough video (Loom / Google Drive) 
 
----
-
-## What I Would Improve With More Time
-
-1. **Email Templates & System Notifications**: Add customizable Frappe Notification / Email Templates for submission, approval, rejection, and reminder alerts.
-2. **Multi-Currency Support**: Support foreign currency expense lines with automatic conversion to company base currency.
-3. **Receipt Preview in Grid**: Add an inline image/PDF preview modal inside the child table so approvers can inspect receipts without downloading files.
-4. **React Self-Service Portal**: Build the optional Vite + `frappe-react-sdk` portal for employees to view and filter their claims.
